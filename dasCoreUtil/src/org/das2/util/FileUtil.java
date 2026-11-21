@@ -1,6 +1,11 @@
 
 package org.das2.util;
 
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Cursor;
+import java.awt.event.ActionEvent;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -21,11 +26,30 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
+import javax.swing.Action;
+import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JFileChooser;
+import javax.swing.JLayer;
+import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JViewport;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import javax.swing.border.Border;
+import org.das2.util.filesystem.GitCommand;
 import org.das2.util.filesystem.Glob;
 import org.das2.util.monitor.NullProgressMonitor;
 import org.das2.util.monitor.ProgressMonitor;
@@ -506,5 +530,188 @@ public class FileUtil {
             bytesRead= in.read( buf, 0, buf.length );
         }
         return totalBytesRead;
+    }
+    
+    private static boolean addGitPullButton(
+            JFileChooser chooser, Action gitPullAction) {
+
+        if ( !addNextToRefresh(chooser,gitPullAction) ) {
+            return addNextToRefresh(chooser.getComponentPopupMenu(), gitPullAction);
+        } else {
+            return true;
+        }
+
+    }
+
+    private static boolean addNextToRefresh(
+            Container parent, Action action) {
+
+        Component[] children = parent.getComponents();
+
+        for (Component child : children) {
+            if (child instanceof AbstractButton) {
+                AbstractButton button = (AbstractButton) child;
+                String tip = button.getToolTipText() + " " + button.getText();
+
+                if (tip != null &&
+                        tip.toLowerCase(Locale.ROOT)
+                           .contains("create new folder")) {
+
+                    JButton gitButton = new JButton(action);
+                    gitButton.setText(null);
+                    gitButton.setToolTipText("Git Pull");
+
+                    int index = parent.getComponentZOrder(child);
+                    parent.add(gitButton, index + 1);
+                    parent.revalidate();
+                    parent.repaint();
+                    return true;
+                }
+            }
+
+            if (child instanceof Container) {
+                if (addNextToRefresh((Container) child, action)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static void flashChooser(
+            JComponent component, Color color) {
+
+        Color c0= component.getBackground();
+        Color c20= component.getForeground();
+        component.setBackground(color);
+        component.setForeground(color);
+        component.repaint();
+        
+        Timer timer = new Timer(500, e -> {
+            component.setBackground(c0);
+            component.setForeground(c20);
+        });
+        timer.setRepeats(false);
+        timer.start();
+    }
+
+    private static <T extends Component> T findComponent(
+        Container parent, Class<T> type) {
+
+        for (Component c : parent.getComponents()) {
+            if (type.isInstance(c)) {
+                return type.cast(c);
+            }
+            if (c instanceof Container) {
+                T result = findComponent((Container) c, type);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }   
+        return null;
+    }
+    
+    /**
+     * returns a JFileChooser, ideally adding a Git Pull action.
+     * @return 
+     */
+    public static JFileChooser createDecoratedFileChooser() {
+        final JFileChooser chooser= new JFileChooser();
+        
+        FlashLayerUI flashUI = new FlashLayerUI();
+                
+        Action gitPull = new AbstractAction("",new ImageIcon(FileUtil.class.getResource("/images/git-pull-16.png")) ) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                chooser.setCursor(
+                    Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+                File dir = chooser.getCurrentDirectory();
+                GitCommand gc= new GitCommand(dir);
+                SwingWorker<Integer, Void> worker =
+                    new SwingWorker<Integer, Void>() {
+                        int exitCode;
+                        @Override
+                        protected Integer doInBackground() throws Exception {
+                            exitCode= gc.pull().getExitCode();
+                            return exitCode;
+                        }
+                        @Override
+                        protected void done() {
+                            JLayer flashLayer= (JLayer)chooser.getClientProperty("flash-layer");
+                            if ( exitCode==0 ) {
+                                chooser.rescanCurrentDirectory();
+                                if ( flashLayer!=null ) flashUI.flash(flashLayer, new Color(60, 180, 80));
+                            } else {
+                                if ( flashLayer!=null ) flashUI.flash(flashLayer, new Color(220, 60, 60));
+                            }
+                            chooser.setCursor(Cursor.getDefaultCursor());
+                        }    
+                };
+                worker.execute();
+            }
+        };
+
+        SwingUtilities.invokeLater( new Runnable() {
+            public void run() {
+                boolean installed = addGitPullButton(chooser, gitPull);    
+                if ( installed ) {
+                    logger.info("installed git pull action");
+                } else {
+                    logger.info("failed to install git pull action");
+                }
+            }
+        } );
+
+        chooser.addPropertyChangeListener(
+            JFileChooser.DIRECTORY_CHANGED_PROPERTY,
+            e -> {
+                SwingWorker<Integer, Void> worker =
+                    new SwingWorker<Integer, Void>() {
+                        @Override
+                        protected Integer doInBackground() throws Exception {
+                            File dir = chooser.getCurrentDirectory();
+                            gitPull.setEnabled( GitCommand.canGitPull(dir));
+                            return 0;
+                        }
+                        @Override
+                        protected void done() {
+                            logger.fine("done checking if git exists");
+                        }    
+                };
+                worker.execute();
+            }
+        );
+        
+        JTable table = findComponent(chooser, JTable.class);
+        JList list = findComponent(chooser, JList.class);
+
+        JScrollPane scrollPane=null;
+        if ( table!=null ) {
+            scrollPane= (JScrollPane) SwingUtilities.getAncestorOfClass(
+                JScrollPane.class, table);
+        } else if ( list!=null ) {
+            scrollPane= (JScrollPane) SwingUtilities.getAncestorOfClass(
+                JScrollPane.class, list);
+        } else {
+            scrollPane= null;
+        }
+        
+        if ( scrollPane!=null ) {
+            Container parent = scrollPane.getParent();
+            int index = parent.getComponentZOrder(scrollPane);
+
+            parent.remove(scrollPane);
+            
+            JLayer<JComponent> flashLayer = new JLayer<JComponent>(scrollPane, flashUI);
+
+            parent.add(flashLayer, index);
+            parent.revalidate();
+            parent.repaint();
+            chooser.putClientProperty( "flash-layer", flashLayer );
+        }
+        
+        return chooser;
     }
 }
