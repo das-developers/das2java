@@ -13047,6 +13047,276 @@ public final class Ops {
     }
     
     /**
+     * Convolve a rank-1 or rank-2 dataset with a kernel.
+     *
+     * Uses IDL CONVOL's correlation-style kernel orientation.
+     * The kernel is centered on each output sample.
+     *
+     * Invalid input samples are excluded using the QDataSet weights.
+     * Output samples having no valid contributions are set to fill.
+     *
+     * @param ds rank-1 or rank-2 input dataset
+     * @param kernel kernel having the same rank as ds
+     * @return filtered dataset
+     */
+    public static QDataSet convol(QDataSet ds, QDataSet kernel) {
+        return convol(ds, kernel, false, "truncate");
+    }
+
+    /**
+     * Convolve a dataset, optionally normalizing by the sum of the
+     * absolute values of the contributing kernel coefficients.
+     *
+     * @param ds input dataset
+     * @param kernel convolution kernel
+     * @param normalize true to normalize the kernel
+     * @return filtered dataset
+     */
+    public static QDataSet convol(
+            QDataSet ds, QDataSet kernel, boolean normalize) {
+
+        return convol(ds, kernel, normalize, "truncate");
+    }
+
+    /**
+     * Convolve a rank-1 or rank-2 QDataSet.
+     *
+     * Edge modes:
+     *   truncate - ignore samples outside the dataset
+     *   zero     - treat outside samples as zero
+     *   wrap     - periodic boundaries
+     *   repeat   - repeat the nearest endpoint
+     *   mirror   - reflect without repeating the endpoint
+     *
+     * Missing values are excluded from the calculation.
+     *
+     * @param ds input dataset
+     * @param kernel convolution kernel
+     * @param normalize normalize using absolute kernel coefficients
+     * @param edgeMode edge handling mode
+     * @return filtered dataset
+     */
+    public static QDataSet convol(
+            QDataSet ds, QDataSet kernel,
+            boolean normalize, String edgeMode) {
+
+        if (ds == null || kernel == null) {
+            throw new IllegalArgumentException("null dataset or kernel");
+        }
+
+        int rank = ds.rank();
+
+        if ((rank != 1 && rank != 2) || kernel.rank() != rank) {
+            throw new IllegalArgumentException(
+                    "convol requires rank-1 or rank-2 datasets "
+                    + "with matching kernel rank");
+        }
+
+        if (!edgeMode.equals("truncate")
+                && !edgeMode.equals("zero")
+                && !edgeMode.equals("wrap")
+                && !edgeMode.equals("repeat")
+                && !edgeMode.equals("mirror")) {
+            throw new IllegalArgumentException(
+                    "Unsupported edge mode: " + edgeMode);
+        }
+
+        int n0 = ds.length();
+        int n1 = rank == 2 && n0 > 0 ? ds.length(0) : 0;
+
+        int k0 = kernel.length();
+        int k1 = rank == 2 && k0 > 0 ? kernel.length(0) : 0;
+
+        if (k0 == 0 || (rank == 2 && k1 == 0)) {
+            throw new IllegalArgumentException("Empty kernel");
+        }
+
+        if (rank == 2) {
+            for (int i = 0; i < n0; i++) {
+                if (ds.length(i) != n1) {
+                    throw new IllegalArgumentException(
+                            "Input must be a rectangular rank-2 dataset");
+                }
+            }
+            for (int i = 0; i < k0; i++) {
+                if (kernel.length(i) != k1) {
+                    throw new IllegalArgumentException(
+                            "Kernel must be rectangular");
+                }
+            }
+        }
+
+        QDataSet weights = DataSetUtil.weightsDataSet(ds);
+        QDataSet kernelWeights = DataSetUtil.weightsDataSet(kernel);
+
+        DDataSet result = rank == 1
+                ? DDataSet.createRank1(n0)
+                : DDataSet.createRank2(n0, n1);
+
+        final double fill = QDataSet.DEFAULT_FILL_VALUE;
+
+        int center0 = k0 / 2;
+        int center1 = k1 / 2;
+
+        int rows = n0;
+        int cols = rank == 1 ? 1 : n1;
+        int kernelRows = k0;
+        int kernelCols = rank == 1 ? 1 : k1;
+
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+
+                double sum = 0.0;
+                double norm = 0.0;
+                boolean contributed = false;
+
+                for (int a = 0; a < kernelRows; a++) {
+                    for (int b = 0; b < kernelCols; b++) {
+
+                        if ((rank == 1
+                                ? kernelWeights.value(a)
+                                : kernelWeights.value(a, b)) <= 0) {
+                            continue;
+                        }
+
+                        double coefficient = rank == 1
+                                ? kernel.value(a)
+                                : kernel.value(a, b);
+
+                        if (!Double.isFinite(coefficient)) {
+                            continue;
+                        }
+
+                        int ii = i + a - center0;
+                        int jj = j + b - center1;
+
+                        boolean outside = ii < 0 || ii >= rows
+                                || (rank == 2
+                                && (jj < 0 || jj >= cols));
+
+                        if (outside && edgeMode.equals("truncate")) {
+                            continue;
+                        }
+
+                        if (outside && edgeMode.equals("zero")) {
+                            contributed = true;
+                            if (normalize) {
+                                norm += Math.abs(coefficient);
+                            }
+                            continue;
+                        }
+
+                        ii = convolIndex(ii, rows, edgeMode);
+
+                        if (rank == 2) {
+                            jj = convolIndex(jj, cols, edgeMode);
+                        }
+
+                        if (ii < 0 || (rank == 2 && jj < 0)) {
+                            continue;
+                        }
+
+                        double weight = rank == 1
+                                ? weights.value(ii)
+                                : weights.value(ii, jj);
+
+                        if (weight <= 0) {
+                            continue;
+                        }
+
+                        double value = rank == 1
+                                ? ds.value(ii)
+                                : ds.value(ii, jj);
+
+                        if (!Double.isFinite(value)) {
+                            continue;
+                        }
+
+                        sum += coefficient * value;
+                        contributed = true;
+
+                        if (normalize) {
+                            norm += Math.abs(coefficient);
+                        }
+                    }
+                }
+
+                double value;
+
+                if (!contributed) {
+                    value = fill;
+                } else if (normalize && norm > 0) {
+                    value = sum / norm;
+                } else if (normalize) {
+                    value = fill;
+                } else {
+                    value = sum;
+                }
+
+                if (rank == 1) {
+                    result.putValue(i, value);
+                } else {
+                    result.putValue(i, j, value);
+                }
+            }
+        }
+
+        // Preserve the coordinate systems and physical units.
+        result.putProperty(QDataSet.DEPEND_0,
+                ds.property(QDataSet.DEPEND_0));
+
+        if (rank == 2) {
+            result.putProperty(QDataSet.DEPEND_1,
+                    ds.property(QDataSet.DEPEND_1));
+        }
+
+        result.putProperty(QDataSet.UNITS,
+                ds.property(QDataSet.UNITS));
+
+        result.putProperty(QDataSet.FILL_VALUE, fill);
+
+        return result;
+    }
+
+    /**
+     * Map an index outside [0,n) according to the edge mode.
+     */
+    private static int convolIndex(int index, int n, String mode) {
+
+        if (n == 0) {
+            return -1;
+        }
+
+        if (index >= 0 && index < n) {
+            return index;
+        }
+
+        switch (mode) {
+            case "wrap":
+                return Math.floorMod(index, n);
+
+            case "repeat":
+                return Math.max(0, Math.min(n - 1, index));
+
+            case "mirror":
+                if (n == 1) {
+                    return 0;
+                }
+                int period = 2 * (n - 1);
+                int k = Math.floorMod(index, period);
+                return k < n ? k : period - k;
+
+            case "truncate":
+            case "zero":
+                return -1;
+
+            default:
+                throw new IllegalArgumentException(
+                        "Unsupported edge mode: " + mode);
+        }
+    }    
+    
+    /**
      * remove D/C and low-frequency components from the data by subtracting
      * out the smoothed data with a boxcar of the given size.  Points on the 
      * end are zero.
