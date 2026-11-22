@@ -546,6 +546,8 @@ public class FileUtil {
     private static boolean addNextToRefresh(
             Container parent, Action action) {
 
+        if ( parent==null ) return false;
+        
         Component[] children = parent.getComponents();
 
         for (Component child : children) {
@@ -569,7 +571,7 @@ public class FileUtil {
                 }
             }
 
-            if (child instanceof Container) {
+            if (child instanceof Container ) {
                 if (addNextToRefresh((Container) child, action)) {
                     return true;
                 }
