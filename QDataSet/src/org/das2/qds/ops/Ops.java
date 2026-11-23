@@ -1859,11 +1859,6 @@ public final class Ops {
      * @return the averaged dataset
      */
     public static QDataSet collapse1( QDataSet ds ) {
-        int[] qube = DataSetUtil.qubeDims(ds);
-        if ( qube==null ) {
-            ds= Ops.reduceMean(ds,1);
-            return ds;
-        }        
         if ( ds.rank()==4 ) {
             return collapse1R4(ds,new NullProgressMonitor());
         } else {
@@ -1879,80 +1874,14 @@ public final class Ops {
      * @return the averaged dataset
      */
     public static QDataSet collapse2( QDataSet fillDs ) {
-        int[] qube = DataSetUtil.qubeDims(fillDs);
-        if ( qube==null ) {
+        if ( fillDs.rank()==4 ) {
+            return collapse2R4(fillDs,new NullProgressMonitor());
+        } else {
             fillDs= Ops.reduceMean(fillDs,2);
             return fillDs;
         }
-        switch (fillDs.rank()) {
-            case 4:
-                return collapse2R4(fillDs,new NullProgressMonitor());
-            case 3:
-                return collapse2R3(fillDs,new NullProgressMonitor());
-            default:
-                fillDs= Ops.reduceMean(fillDs,2);
-                return fillDs;
-        }
     }
 
-    /**
-     * Collapse the rank 3 dataset on the second index.  This was introduced after seeing
-     * how slow this operation is with the QubeDataSetIterator
-     * @param ds rank 3 qube dataset
-     * @param mon
-     * @return rank 2 dataset
-     */
-    public static QDataSet collapse2R3( QDataSet ds, ProgressMonitor mon ) {
-        if ( ds.rank()==3 ) {
-            int[] qube = DataSetUtil.qubeDims(ds);
-            if ( qube==null ) throw new IllegalArgumentException("dataset is not a qube");
-            int[] newQube = DataSetOps.removeElement(qube, 2);
-            //MutablePropertyDataSet mpds= DataSetOps.makePropertiesMutable(ds);
-            //mpds.putProperty(QDataSet.BUNDLE_1,null);
-            QDataSet mpds= ds;
-            QDataSet wds = DataSetUtil.weightsDataSet(mpds);
-            DDataSet result = DDataSet.create(newQube);
-            DDataSet wresult= DDataSet.create(newQube);
-            mon.setTaskSize(qube[0]);
-            mon.started();
-            for ( int i0= 0; i0<qube[0]; i0++ ) {
-                mon.setTaskProgress(i0);
-                for ( int i1= 0; i1<qube[1]; i1++ ) {
-                    for ( int i2=0; i2<qube[2]; i2++ ) {
-                        double w= wds.value(i0,i1,i2);
-                        if ( w>0 ) {
-                            result.addValue(i0, i1, w*ds.value(i0,i1,i2));
-                            wresult.addValue(i0, i1, w );
-                        }
-                    }
-                }
-            }
-            double fill= Double.NaN;
-            for ( int i0= 0; i0<qube[0]; i0++ ) {
-                for ( int i1= 0; i1<qube[1]; i1++ ) {
-                    double w= wresult.value(i0, i1);
-                    if ( w>0 ) {
-                        double n= result.value(i0, i1 );
-                        result.putValue(i0, i1, n/w);
-                    } else {
-                        result.putValue(i0, i1, fill );
-                    }
-                }
-            }
-            mon.finished();
-            Map<String,Object> props= DataSetUtil.getProperties(ds);
-            props= DataSetOps.sliceProperties( props, 2 );
-            DataSetUtil.putProperties( props, result );
-            result.putProperty(QDataSet.WEIGHTS,wresult);
-            return result;
-            
-        } else {
-            throw new IllegalArgumentException("only rank 3");
-        }
-        
-    }    
-
-    
     /**
      * Collapse the rank 4 dataset on the second index.
      * @see org.das2.qds.OperationsProcessor#sprocess(java.lang.String, org.das2.qds.QDataSet, org.das2.util.monitor.ProgressMonitor) 
@@ -2021,11 +1950,6 @@ public final class Ops {
      * @return the averaged dataset
      */
     public static QDataSet collapse3( QDataSet fillDs ) {
-        int[] qube = DataSetUtil.qubeDims(fillDs);
-        if ( qube==null ) {
-            fillDs= Ops.reduceMean(fillDs,3);
-            return fillDs;
-        }
         if ( fillDs.rank()==4 ) {
             return collapse3R4( fillDs, new NullProgressMonitor() );
         } else {
@@ -3101,7 +3025,6 @@ public final class Ops {
     /**
      * element-wise mod of two datasets with compatible geometry.
      * This should support Units.t2000 mod "24 hours" to get result in hours.
-     * For 24, 360, PI, and TAU QDataSet.AVERAGE_TYPE is set.
      * @param ds1 the numerator
      * @param ds2 the divisor 
      * @return the remainder after the division
@@ -10477,7 +10400,7 @@ public final class Ops {
         }
         
         if ( ds.rank()<3 || ds.rank()>4 ) {
-            throw new IllegalArgumentException("rank exception, expected rank 3 or 4: got "+ds );
+            throw new IllegalArgumentException("rank exception, expected rank 3 ds[N,FFTLength,2] or 4: got "+ds );
                         
         } else if ( ds.rank()==4 ) { // slice it and do the process to each branch.
             JoinDataSet result= new JoinDataSet(4);
@@ -14244,14 +14167,12 @@ public final class Ops {
      * Note that when one of the dataset's DEPEND_0 is not monotonic, a 
      * monotonic subset of its points will be used.
      * Ordinal units use the nearest neighbor interpolation.
-     * Interpolation will respect QDataSet.AVERAGE_TYPE when it is found in the dsSource. 
      * @param ds1 the dataset providing timetags, or the timetags themselves.
      * @param ds the single datasets to synch up.
      * @return the single dataset evaluated at the other dataset's timetags.
      * @see #synchronizeNN(org.das2.qds.QDataSet, org.das2.qds.QDataSet) 
      * @see #synchronize(org.das2.qds.QDataSet, org.das2.qds.QDataSet...) 
      * @see #flattenWaveform(org.das2.qds.QDataSet) 
-     * @see QDataSet#AVERAGE_TYPE
      */
     public static QDataSet synchronize( QDataSet ds1, QDataSet ds ) {
         List<QDataSet> dss= synchronize( ds1, new QDataSet[] { ds } );
@@ -14265,15 +14186,13 @@ public final class Ops {
      * Note that when one of the dataset's DEPEND_0 is not monotonic, a 
      * monotonic subset of its points will be used.
      * Ordinal units use the nearest neighbor interpolation.
-     * Note in the case where dsTarget is the set of timeTags, then it must be monotonic. 
-     * Interpolation will respect QDataSet.AVERAGE_TYPE when it is found in the dsSource.
+     * Note in the case where dsTarget is the set of timeTags, then it must be monotonic. (TODO: why?)
      * @param dsTarget the dataset providing timetags, or the timetags themselves.  
      * @param dsSources the N datasets to synch up, where each should have monotonic timetags.
      * @return a list of N datasets, synchronized
      * @see #synchronizeNN(org.das2.qds.QDataSet, org.das2.qds.QDataSet...) 
      * @see #synchronize(org.das2.qds.QDataSet, org.das2.qds.QDataSet) 
      * @see #flattenWaveform(org.das2.qds.QDataSet) 
-     * @see QDataSet#AVERAGE_TYPE
      */
     public static List<QDataSet> synchronize( QDataSet dsTarget, QDataSet ... dsSources ) {
         QDataSet ttTarget= (QDataSet) dsTarget.property( QDataSet.DEPEND_0 );
