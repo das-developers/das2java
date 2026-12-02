@@ -552,6 +552,10 @@ public class FileUtil {
 
     private static boolean addNextToRefresh(
             Container parent, Action action) {
+        
+        if ( parent==null ) {
+            return false;
+        }
 
         Component[] children = parent.getComponents();
 
