@@ -138,6 +138,8 @@ public class CrossHairRenderer extends LabelDragRenderer implements DragRenderer
     
     private String getZString( QDataSet tds, Datum x, Datum y, int[] ij) {
         QDataSet xds= SemanticOps.xtagsDataSet(tds);
+        if ( xds.length()==0 ) return "(empty dataset)";
+        
         int i;
         try {
             i= DataSetUtil.closestIndex(xds, x);
@@ -147,6 +149,9 @@ public class CrossHairRenderer extends LabelDragRenderer implements DragRenderer
         }
         QDataSet tds1= tds.slice(i);
         QDataSet yds= SemanticOps.xtagsDataSet(tds1);
+        
+        if ( yds.length()==0 ) return "(empty record)";
+        
         int j;
         try {
             j= DataSetUtil.closestIndex(yds, y);
