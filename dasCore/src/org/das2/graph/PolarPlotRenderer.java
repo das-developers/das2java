@@ -252,8 +252,8 @@ public class PolarPlotRenderer extends Renderer {
 
         Units yunits= SemanticOps.getUnits(rds);        
         
-        QDataSet extent= Ops.extent(rds);
-        ArrayDataSet xdesc= DDataSet.wrap( new double[] { 0, extent.value(1) }, yunits );
+        QDataSet rr= Ops.extent(rds);
+        ArrayDataSet xdesc= DDataSet.wrap( new double[] { rr.value(0), rr.value(1) }, yunits );
         ArrayDataSet ydesc= xdesc;
 
         xdesc= ArrayDataSet.maybeCopy( Ops.rescaleRangeLogLin( xdesc, -1.1, 1.1 ) );
@@ -394,8 +394,15 @@ public class PolarPlotRenderer extends Renderer {
         
         int i0= i;
         
-        double x= rds.value(i) * cos( ads.value(i) * angleFactor );
-        double y= rds.value(i) * sin( ads.value(i) * angleFactor );
+        double x, y;
+        
+        if ( originNorth ) {
+            y= rds.value(i) * cos( ads.value(i) * angleFactor );
+            x= rds.value(i) * sin( ads.value(i) * angleFactor );
+        } else {
+            x= rds.value(i) * cos( ads.value(i) * angleFactor );
+            y= rds.value(i) * sin( ads.value(i) * angleFactor );
+        }
         i++;
         
         GeneralPath gp= new GeneralPath();
@@ -417,8 +424,13 @@ public class PolarPlotRenderer extends Renderer {
                 penDown= false;
             } else {
                 lastIndex= i;
-                x= rds.value(i) * cos( ads.value(i) * angleFactor );
-                y= rds.value(i) * sin( ads.value(i) * angleFactor );
+                if ( originNorth ) {
+                    y= rds.value(i) * cos( ads.value(i) * angleFactor );
+                    x= rds.value(i) * sin( ads.value(i) * angleFactor );                    
+                } else {
+                    x= rds.value(i) * cos( ads.value(i) * angleFactor );
+                    y= rds.value(i) * sin( ads.value(i) * angleFactor );
+                }
                 if ( penDown ) {
                     double dx= xAxis.transform( x, xunits );
                     double dy= yAxis.transform( y, yunits );
