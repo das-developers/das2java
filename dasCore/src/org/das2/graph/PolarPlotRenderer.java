@@ -252,7 +252,8 @@ public class PolarPlotRenderer extends Renderer {
 
         Units yunits= SemanticOps.getUnits(rds);        
         
-        ArrayDataSet xdesc= DDataSet.wrap( new double[] { 0, Ops.extent(rds).value(1) }, yunits );
+        QDataSet extent= Ops.extent(rds);
+        ArrayDataSet xdesc= DDataSet.wrap( new double[] { 0, extent.value(1) }, yunits );
         ArrayDataSet ydesc= xdesc;
 
         xdesc= ArrayDataSet.maybeCopy( Ops.rescaleRangeLogLin( xdesc, -1.1, 1.1 ) );
