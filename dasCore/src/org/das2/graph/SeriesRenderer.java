@@ -1068,6 +1068,131 @@ public class SeriesRenderer extends Renderer {
     private class PsymConnectorRenderElement implements RenderElement {
 
         private GeneralPath path1;
+        // One ARGB color per vertex of path1, in path iterator order.
+        private int[] connectorColors;
+        private boolean[] connectorColorValid;
+
+        /**
+         * Associate the existing connector geometry with its source samples.
+         * Do not guess if the path builder has inserted or removed vertices.
+         */
+        private void updateConnectorColors( QDataSet z, QDataSet xds,
+                QDataSet vds, QDataSet xwds, QDataSet wds,
+                DasAxis xAxis, DasAxis yAxis, Units xUnits, Units yUnits ) {
+            DasColorBar cb= colorBar;
+            if ( z==null || z.rank()!=1 || z.length()!=vds.length()
+                    || histogram || path1==null ) return;
+            Units zu= SemanticOps.getUnits(z);
+            boolean rgb= Units.rgbColor.equals(zu);
+            if ( !rgb && cb==null ) return;
+            if ( !rgb ) {
+                if ( !zu.isConvertibleTo(cb.getUnits()) ) zu= cb.getUnits();
+                cb.setSpecialColors(specialColors);
+            }
+            QDataSet zw= SemanticOps.weightsDataSet(z);
+            int[] argb= new int[lastIndex-firstIndex];
+            boolean[] valid= new boolean[argb.length];
+            PathIterator it= path1.getPathIterator(null);
+            float[] xy= new float[6];
+            int n= 0;
+            for ( int i=firstIndex; i<lastIndex; i++ ) {
+                if ( wds.value(i)<=0 || xwds.value(i)<=0 ) continue;
+                double x= xAxis.transform(xds.value(i), xUnits);
+                double y= yAxis.transform(vds.value(i), yUnits);
+                if ( !Double.isFinite(x) || !Double.isFinite(y) ) continue;
+                if ( it.isDone() ) return;
+                int type= it.currentSegment(xy);
+                if ( (type!=PathIterator.SEG_MOVETO && type!=PathIterator.SEG_LINETO)
+                        || xy[0]!=(float)x || xy[1]!=(float)y ) return;
+                if ( zw.value(i)>0 ) {
+                    int c= rgb ? (int)z.value(i) : cb.rgbTransform(z.value(i), zu);
+                    // Match the symbol renderer: RGB without alpha is opaque.
+                    if ( !rgb || (c & 0xff000000)==0 ) c |= 0xff000000;
+                    argb[n]= c;
+                    valid[n]= true;
+                }
+                n++;
+                it.next();
+            }
+            if ( !it.isDone() ) return;
+            connectorColors= argb;
+            connectorColorValid= valid;
+        }
+
+        /** Draw a run with the dash phase of the original, unsplit path. */
+        private void drawConnectorRun( Graphics2D g, GeneralPath run,
+                BasicStroke stroke, float[] dash, double period, double offset ) {
+            if ( dash!=null ) {
+                float phase= (float)((stroke.getDashPhase()+offset)%period);
+                g.setStroke(new BasicStroke(stroke.getLineWidth(),
+                        stroke.getEndCap(), stroke.getLineJoin(),
+                        stroke.getMiterLimit(), dash, phase));
+            }
+            g.draw(run);
+        }
+
+        /** Draw contiguous same-color runs, splitting edges at their midpoint. */
+        private void drawColoredConnector( Graphics2D g, GeneralPath path ) {
+            Graphics2D gg= (Graphics2D)g.create();
+            try {
+                BasicStroke stroke= (BasicStroke)psymConnector.getStroke(lineWidth);
+                float[] dash= stroke.getDashArray();
+                double period= 0;
+                if ( dash!=null ) {
+                    for ( float d : dash ) period+= d;
+                    if ( dash.length%2!=0 ) period*= 2;
+                }
+                gg.setStroke(dash==null ? new BasicStroke(stroke.getLineWidth(),
+                        BasicStroke.CAP_BUTT, stroke.getLineJoin()) : stroke);
+                GeneralPath run= new GeneralPath();
+                PathIterator it= path.getPathIterator(null);
+                float[] xy= new float[6];
+                float x0= 0, y0= 0;
+                double distance= 0, runStart= 0;
+                int i= 0;
+                boolean active= false;
+                while ( !it.isDone() ) {
+                    int type= it.currentSegment(xy);
+                    boolean move= type==PathIterator.SEG_MOVETO || i==0;
+                    double length= move ? 0 : Math.hypot(
+                            (double)xy[0]-x0, (double)xy[1]-y0);
+                    if ( move || !connectorColorValid[i-1] || !connectorColorValid[i] ) {
+                        if ( active ) drawConnectorRun(gg,run,stroke,dash,period,runStart);
+                        run.reset();
+                        active= false;
+                        distance= 0;
+                    } else {
+                        int c0= connectorColors[i-1];
+                        int c1= connectorColors[i];
+                        if ( !active ) {
+                            gg.setColor(new Color(c0,true));
+                            run.moveTo(x0,y0);
+                            runStart= distance;
+                            active= true;
+                        }
+                        if ( c0!=c1 ) {
+                            float xm= (float)(((double)x0+xy[0])/2);
+                            float ym= (float)(((double)y0+xy[1])/2);
+                            run.lineTo(xm,ym);
+                            drawConnectorRun(gg,run,stroke,dash,period,runStart);
+                            run.reset();
+                            gg.setColor(new Color(c1,true));
+                            run.moveTo(xm,ym);
+                            runStart= distance+length/2;
+                        }
+                        run.lineTo(xy[0],xy[1]);
+                        distance+= length;
+                    }
+                    x0= xy[0];
+                    y0= xy[1];
+                    i++;
+                    it.next();
+                }
+                if ( active ) drawConnectorRun(gg,run,stroke,dash,period,runStart);
+            } finally {
+                gg.dispose();
+            }
+        }
         private boolean pathWasReduced= true; // true if the path was reduced
    
         @Override
@@ -1086,7 +1211,7 @@ public class SeriesRenderer extends Renderer {
         }
         
         @Override
-        public int render(Graphics2D g, DasAxis xAxis, DasAxis yAxis, QDataSet vds, ProgressMonitor mon) {
+        public synchronized int render(Graphics2D g, DasAxis xAxis, DasAxis yAxis, QDataSet vds, ProgressMonitor mon) {
             //if ( pathWasReduced && !dataIsMonotonic ) return 0;
             long t0= System.currentTimeMillis();
             final boolean debug= false;
@@ -1118,7 +1243,11 @@ public class SeriesRenderer extends Renderer {
             }
                     
             //dumpPath();
-            psymConnector.draw(g, lpath1, (float)lineWidth);
+            if ( connectorColors!=null && psymConnector!=PsymConnector.NONE ) {
+                drawColoredConnector(g,lpath1);
+            } else {
+                psymConnector.draw(g, lpath1, (float)lineWidth);
+            }
             logger.log(Level.FINE, "done connector render ({0}ms)", ( System.currentTimeMillis()-t0  ) );
             return 0;
         }
@@ -1132,6 +1261,8 @@ public class SeriesRenderer extends Renderer {
         public synchronized void update(DasAxis xAxis, DasAxis yAxis, QDataSet dataSet, ProgressMonitor mon) {
             logger.log(Level.FINE, "enter connector update" );
             
+            connectorColors= null;
+            connectorColorValid= null;
             if ( dataSet.rank()==0 ) return;
             QDataSet xds= SemanticOps.xtagsDataSet( dataSet );
             if ( xds.rank()==2 && xds.property( QDataSet.BINS_1 )!=null ) {
@@ -1276,6 +1407,11 @@ public class SeriesRenderer extends Renderer {
                 //this.path1 = newPath;
                 this.path1 = pathBuilder.getGeneralPath();
                 pathWasReduced= false;
+            }
+
+            if ( colorByDataSetId.length()>0 ) {
+                updateConnectorColors(colorByDataSet(dataSet), xds, vds,
+                        xwds, wds, xAxis, yAxis, xUnits, yUnits);
             }
 
             //dumpPath( getParent().getCanvas().getWidth(), getParent().getCanvas().getHeight(), path1 );  // dumps jython script showing problem.
