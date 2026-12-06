@@ -572,7 +572,7 @@ public class FileUtil {
 
                     JButton gitButton = new JButton(action);
                     gitButton.setText(null);
-                    gitButton.setToolTipText("Git Pull");
+                    gitButton.setToolTipText("Git Pull updates from remove repository");
 
                     int index = parent.getComponentZOrder(child);
                     parent.add(gitButton, index + 1);
