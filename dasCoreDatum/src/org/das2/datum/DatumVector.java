@@ -88,7 +88,11 @@ public final class DatumVector {
     }
     
     public Datum get(int index) {
-        return Datum.create( ((double[])store)[index + offset], units, resolution );
+        if ( UnitsUtil.isNominalMeasurement(units) ) {
+            return units.createDatum( ((double[])store)[index + offset] );
+        } else { 
+            return Datum.create( ((double[])store)[index + offset], units, resolution );
+        }
     }
     
     public Units getUnits() {
