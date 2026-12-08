@@ -70,6 +70,52 @@ public class StringTools {
     }
     
     /**
+     * split the delimited line using a state machine, keeping track of quotes.  Note 
+     * newlines are not allowed in the quoted string.  Quotes are removed.  Thanks, ChatGPT!
+     * @param line the line
+     * @param delimiter, which can be any character besides double-quote (").
+     * @return the line fields.
+     */
+    public static String[] lineSplit(String line, char delimiter) {
+        if (line == null) {
+            return new String[0];
+        }
+
+        ArrayList<String> result = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean inQuotes = false;
+        int len = line.length();
+
+        for (int i = 0; i < len; i++) {
+            char c = line.charAt(i);
+
+            if (c == '"') {
+                if (inQuotes) {
+                    if (i + 1 < len && line.charAt(i + 1) == '"') {
+                        field.append('"');
+                        i++;
+                    } else {
+                        inQuotes = false;
+                    }
+                } else {
+                    inQuotes = true;
+                }
+            } else if (c == delimiter && !inQuotes) {
+                String s= field.toString();
+                result.add(s);
+                field.setLength(0);
+            } else {
+                if ( inQuotes || !Character.isWhitespace(c) ) {
+                    field.append(c);
+                }
+            }
+        }
+        result.add(field.toString());
+        return result.toArray(new String[0]);
+
+    }    
+    
+    /**
      * Java 11 uses " ".repeat(n), so get Java 8 code
      * ready for this.  Also, this is efficient when there are 100 or fewer spaces, returning a subset of a constant string.
      * @param count
