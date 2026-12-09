@@ -3,6 +3,7 @@ package org.das2.graph;
 
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -102,7 +103,7 @@ public class LookupAxis extends DasCanvasComponent {
             this.axis.removePropertyChangeListener(updateListener);
         }
     }
-    
+
     
     /**
      * return the X positions of the Y value.
@@ -112,27 +113,19 @@ public class LookupAxis extends DasCanvasComponent {
      * @param yy rank 1 function of xx
      * @return the X positions of the Y value.
      */
-    private static QDataSet interpWow( Datum y, QDataSet xx, QDataSet yy ) {
-        QDataSet zipzip= Ops.multiply( Ops.subtract(y, yy.trim(0,yy.length()-1) ), Ops.subtract( yy.trim(1,yy.length()), y ) );
-        QDataSet r= Ops.where( Ops.ge( zipzip, 0 ) ); // find the points which bracket y.
-        //QDataSet t1= Ops.subtract( y, DataSetOps.applyIndex( yy, 0, r, false ) );
-        //QDataSet t0= DataSetOps.applyIndex( yy, Ops.add( r,1 ) );
-        //QDataSet t2= Ops.subtract( DataSetOps.applyIndex( yy, Ops.add( r,1 ) ), DataSetOps.applyIndex( yy, r ) );
+    private static QDataSet doInterp( Datum y, QDataSet xx, QDataSet yy ) {
         
-        QDataSet div= Ops.subtract( DataSetOps.applyIndex( yy, Ops.add(r,1) ), DataSetOps.applyIndex( yy,r ) );
-        QDataSet ff= Ops.divide( Ops.subtract( Ops.dataset(y),                            DataSetOps.applyIndex( yy,r ) ) , 
-                                 div );
-        QDataSet rzero= Ops.where( Ops.eq( Ops.abs(div), 0 ) );
-        if ( rzero.length()>0 ) throw new IllegalArgumentException("yy cannot have repeating values");
-
-        if ( UnitsUtil.isIntervalMeasurement( SemanticOps.getUnits(xx) ) ) {            
-            return Ops.interpolate( xx, ff );
-            //return Ops.add( Ops.multiply( DataSetOps.applyIndex( xx,r ), Ops.subtract(1,ff) ), 
-            //            Ops.multiply( DataSetOps.applyIndex( xx,Ops.add(r,1)), ff ) );            
-        } else {
-            return Ops.add( Ops.multiply( DataSetOps.applyIndex( xx,r ), Ops.subtract(1,ff) ), 
-                        Ops.multiply( DataSetOps.applyIndex( xx,Ops.add(r,1)), ff ) );
+        if ( yy.length()>1 ) {
+            if ( yy.value(0)>yy.value(1) ) { // make monotonically increasing
+                yy= Ops.reverse(yy);
+                xx= Ops.reverse(xx);
+            }
         }
+        
+        // yy is now monotonically increasing.
+        QDataSet idx= Ops.findex(yy, y);
+        return Ops.interpolate(xx, idx);
+                
     }
     
     private void drawMessage( Graphics g1, String message ) {
@@ -177,8 +170,8 @@ public class LookupAxis extends DasCanvasComponent {
         int myY= this.getY();
         int myX= this.getX();
 
-        maxWidth= 0;
-        maxHeight= 0;
+        int lmaxWidth= 0;
+        int lmaxHeight= 0;
         
         if ( xpos==null ) {
             try {
@@ -194,6 +187,12 @@ public class LookupAxis extends DasCanvasComponent {
             drawMessage( g,"no ticks found!" );
             return;
         }
+        
+        for ( int i=0; i<xpos.length(); i++ ) {
+            logger.log(Level.INFO, "tick {0} at {1}", new Object[] { xpos.slice(i), fpos.slice(i) } );
+        }
+        
+        Units funits= SemanticOps.getUnits(ff);
         
         //draw the major ticks
             for ( int j=0; j<xpos.length(); j++ ) {
@@ -212,20 +211,20 @@ public class LookupAxis extends DasCanvasComponent {
                     g.drawLine( 0, ix-myY, 5, ix-myY );
                 }
                 GrannyTextRenderer gtr= new GrannyTextRenderer( );
-                gtr.setString( g, format.format( DataSetUtil.asDatum(fpos.slice(j)) ) );
+                gtr.setString( g, format.format( DataSetUtil.asDatum(fpos.slice(j)), funits ) );
                 if ( axis.isHorizontal() ) {
                     gtr.draw( g, ix - myX - (int)gtr.getWidth()/2, height-5-3 );
                     int height0= (int)gtr.getHeight()+8;
-                    if ( height0>maxHeight ) maxHeight=height0;              
+                    if ( height0>lmaxHeight ) lmaxHeight=height0;              
                 } else {
                     gtr.draw( g, 5+3, ix+ascent/2-myY );
                     int width0= (int)gtr.getWidth();
-                    if ( width0>maxWidth ) maxWidth=width0;
+                    if ( width0>lmaxWidth ) lmaxWidth=width0;
                 }
             }
         
-        maxHeight= Math.max( maxHeight, 6 );
-        maxWidth= Math.max( maxWidth, 6 );
+        maxHeight= Math.max( lmaxHeight, 6 );
+        maxWidth= Math.max( lmaxWidth, 6 );
         
         // draw the minor ticks
             g.setColor( Color.BLACK );
@@ -253,9 +252,11 @@ public class LookupAxis extends DasCanvasComponent {
         TickVDescriptor tickV= axis.tickV;
         if ( tickV==null ) return;
         
+        Units yunits= SemanticOps.getUnits(ff);
+        
         DatumVector ticks= tickV.getMinorTicks();
-        Datum fmin= Ops.datum(1e20);
-        Datum fmax= Ops.datum(-1e20);
+        Datum fmin= Datum.create(1e20,yunits);
+        Datum fmax= Datum.create(-1e20,yunits);
 
         if ( tt==null ) {
             logger.fine("no xtags");
@@ -265,7 +266,7 @@ public class LookupAxis extends DasCanvasComponent {
             logger.fine( "no data" );
             return;
         }
-        
+
         if ( !SemanticOps.getUnits(tt).isConvertibleTo(ticks.getUnits() ) ) {
             if ( UnitsUtil.isTimeLocation(SemanticOps.getUnits(tt)) ) {
                 logger.fine( "inconvertible units" );
@@ -274,21 +275,26 @@ public class LookupAxis extends DasCanvasComponent {
                 tt= Ops.putProperty(tt, QDataSet.UNITS, ticks.getUnits() );
             }
         }
-        
+
+        QDataSet w= Ops.where( Ops.within(tt, axis.getDatumRange() ));
+        QDataSet tt1= tt.trim( (int)w.value(0), (int)w.value(w.length()-1) );
+        QDataSet ff1= ff.trim( (int)w.value(0), (int)w.value(w.length()-1) );
+                
         // calculate the min and max values seen, at each of the axis minor tick positions.
         DatumRange axisRange= axis.getDatumRange();
         for ( int i=0; i<ticks.getLength(); i++ ) {
             Datum x= ticks.get(i);
             if ( !axisRange.contains(x) ) continue;
-            QDataSet f= Ops.findex(tt, Ops.dataset(x) );
-            if ( f.value()>0 && f.value()<tt.length() ) {
-                QDataSet ffint= Ops.interpolate(ff, f );
+            QDataSet f= Ops.findex(tt1, Ops.dataset(x) );
+            if ( f.value()>0 && f.value()<tt1.length() ) {
+                QDataSet ffint= Ops.interpolate(ff1, f );
                 if ( Ops.valid(ffint).value()!=0 ) {
                     fmin= Ops.datum( Ops.lesserOf( fmin, ffint ) );
                     fmax= Ops.datum( Ops.greaterOf( fmax, ffint ) );
                 }
             }
         }
+        
         if ( fmin.ge(fmax) ) {
             logger.fine("no ticks visible");
             return;
@@ -310,9 +316,6 @@ public class LookupAxis extends DasCanvasComponent {
 
         DatumRange dr= new DatumRange(fmin,fmax);
         format= DomainDividerUtil.getDatumFormatter(ytickvdd,dr);
-
-        maxWidth= 0;
-        maxHeight= 0;
         
         DataSetBuilder xposBuilder= new DataSetBuilder(1,100);
         DataSetBuilder fposBuilder= new DataSetBuilder(1,100);
@@ -320,10 +323,12 @@ public class LookupAxis extends DasCanvasComponent {
         //calculate the major ticks
         for ( int i=0; i<ticks.getLength(); i++ ) {
             Datum atick= ticks.get(i);
-            QDataSet dds= interpWow(atick, tt, ff );
+            QDataSet dds= doInterp(atick, tt1, ff1 );
+            Datum t1= Ops.datum(dds);
+            logger.log(Level.INFO, "Tick for {0} found at {1}", new Object[]{atick, t1});
             int ix0= -999;
             for ( int j=0; j<dds.length(); j++ ) {
-                QDataSet d = dds.slice(j);
+                QDataSet d = dds;
                 int ix = (int)axis.transform( d );
                 if ( ix==ix0 ) continue;
                 ix0= ix;
@@ -349,10 +354,10 @@ public class LookupAxis extends DasCanvasComponent {
         ticks= ytickvdd.finerDivider( true ).boundaries( fmin, fmax );
         for (  int i=0; i<ticks.getLength(); i++ ) {
             Datum atick= ticks.get(i);
-            QDataSet dds= interpWow(atick, tt, ff );
+            QDataSet dds= doInterp(atick, tt1, ff1 );
             int ix0= -999;
             for ( int j=0; j<dds.length(); j++ ) {
-                QDataSet d = dds.slice(j);
+                QDataSet d = dds;
                 int ix = (int) axis.transform( d );
                 if ( ix==ix0 ) continue;
                 ix0= ix;
@@ -384,13 +389,18 @@ public class LookupAxis extends DasCanvasComponent {
         if ( getColumn()==null || getColumn().getParent()==null ) { 
              return;
         }
-        if ( maxHeight<6 ) maxHeight=6;
-        if ( maxWidth<6 ) maxWidth=6;
+        if ( maxHeight<6 ) {
+            maxHeight=6;
+        }
+        if ( maxWidth<6 ) {
+            maxWidth=6;
+        }
         
         if ( axis.isHorizontal() ) {
             int x= getColumn().getDMinimum();
             int y= getRow().getDMinimum();
             Rectangle rect= new Rectangle( x, y-this.maxHeight, getColumn().getWidth(), this.maxHeight );
+            logger.log(Level.INFO, "bounds: {0}", rect);
             this.setBounds( rect );            
         } else {
             int x= getColumn().getDMaximum();
